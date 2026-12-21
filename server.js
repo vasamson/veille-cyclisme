@@ -164,7 +164,7 @@ async function results(circuit) {
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.ico': 'image/x-icon' };
 const json = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(obj)); };
 
-http.createServer(async (req, res) => {
+if (require.main === module) http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x');
   try {
     if (u.pathname === '/api/news') {
@@ -183,3 +183,5 @@ http.createServer(async (req, res) => {
     fs.createReadStream(f).pipe(res);
   } catch (e) { json(res, 502, { error: String(e.message || e) }); }
 }).listen(PORT, () => console.log(`Veille Cyclisme → http://localhost:${PORT}`));
+
+module.exports = { TOPICS, news, results };

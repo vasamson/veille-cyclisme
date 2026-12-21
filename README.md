@@ -13,5 +13,5 @@ node server.js
 
 Puis ouvrir http://localhost:3000
 
-Un petit serveur est nécessaire : il récupère les flux des sites, ce que le navigateur ne peut pas faire seul.
+Version en ligne : GitHub Pages, actualisée toutes les 30 minutes par GitHub Actions.
 Sur Mac, un double-clic sur `lancer.command` fait la même chose.

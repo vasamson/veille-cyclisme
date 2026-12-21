@@ -13,7 +13,13 @@ const PAGES = [
 $('#nav').innerHTML = PAGES.map((p) => `<a href="#/${p.id}" data-p="${p.id}">${p.label}</a>`).join('');
 
 const cache = {};
+const STATIC = !/^(localhost|127\.|\[::1\])/.test(location.hostname);
+function staticUrl(url) {
+  const u = new URL(url, location.href), p = u.searchParams;
+  return u.pathname === '/api/news' ? `data/news-${p.get('topic')}.json` : `data/results-${p.get('circuit')}.json`;
+}
 async function api(url, force) {
+  if (STATIC) url = staticUrl(url);
   if (!force && cache[url] && Date.now() - cache[url].t < 120000) return cache[url].v;
   const r = await fetch(url);
   const v = await r.json();
