@@ -6,7 +6,7 @@ fs.mkdirSync(dir, { recursive: true });
 (async () => {
   const jobs = [
     ...Object.keys(TOPICS).map((t) => [`news-${t}.json`, () => news(t)]),
-    ['results-wt.json', () => results('wt')], ['results-ps.json', () => results('ps')],
+    ['results-wt.json', () => results('wt')], ['results-ps.json', () => results('ps')], ['results-wwt.json', () => results('wwt')],
   ];
   for (const [file, fn] of jobs) {
     try { fs.writeFileSync(path.join(dir, file), JSON.stringify(await fn())); console.log('ok', file); }

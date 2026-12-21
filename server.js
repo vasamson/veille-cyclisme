@@ -87,6 +87,59 @@ function parseRss(xml, src) {
   }).filter((a) => a.title && a.link);
 }
 
+
+// ---------- traduction (MyMemory, gratuit) avec cache sur disque ----------
+const TR_FILE = path.join(__dirname, 'translations.json');
+let TR = {}; try { TR = JSON.parse(fs.readFileSync(TR_FILE, 'utf8')); } catch {}
+let trDirty = false, trBlocked = false;
+const saveTr = () => { if (trDirty) { fs.writeFileSync(TR_FILE, JSON.stringify(TR)); trDirty = false; } };
+async function translate(text, from) {
+  const k = from + '|' + text;
+  if (TR[k]) return TR[k];
+  if (trBlocked) return null;
+  try {
+    const r = JSON.parse(await get(`https://api.mymemory.translated.net/get?langpair=${from}|fr&q=${encodeURIComponent(text)}`, 8000));
+    const t = r && r.responseData && r.responseData.translatedText;
+    if (!t || /MYMEMORY WARNING|QUERY LENGTH|INVALID/i.test(t) || r.quotaFinished) { trBlocked = true; return null; }
+    TR[k] = t; trDirty = true; return t;
+  } catch { return null; }
+}
+async function translateItems(items) {
+  const todo = items.filter((a) => a.lang !== 'fr' && a.title);
+  let i = 0;
+  await Promise.all(Array(4).fill(0).map(async () => {
+    while (i < todo.length) {
+      const a = todo[i++];
+      const t = await translate(a.title, a.lang);
+      if (t) { a.orig = a.title; a.title = t; a.fr = true; }
+    }
+  }));
+  saveTr();
+}
+
+// ---------- photos des coureurs (Wikipédia) ----------
+const TH_FILE = path.join(__dirname, 'thumbs.json');
+let TH = {}; try { TH = JSON.parse(fs.readFileSync(TH_FILE, 'utf8')); } catch {}
+async function addThumbs(races) {
+  const people = races.flatMap((r) => [r.winner, r.second, r.third]).filter(Boolean);
+  const need = [...new Set(people.map((p) => p.wiki).filter((w) => w && !(w in TH)))];
+  for (let i = 0; i < need.length; i += 40) {
+    const batch = need.slice(i, i + 40);
+    try {
+      const j = JSON.parse(await get(`https://en.wikipedia.org/w/api.php?action=query&prop=pageimages&piprop=thumbnail&pithumbsize=320&format=json&redirects=1&titles=${encodeURIComponent(batch.join('|'))}`, 12000));
+      const q = j.query || {};
+      const back = {}; (q.normalized || []).forEach((n) => (back[n.to] = n.from)); (q.redirects || []).forEach((n) => (back[n.to] = n.from));
+      batch.forEach((b) => (TH[b] = null));
+      Object.values(q.pages || {}).forEach((p) => {
+        let t = p.title; const names = [t]; while (back[t]) { t = back[t]; names.push(t); }
+        names.forEach((n) => { if (batch.includes(n)) TH[n] = (p.thumbnail && p.thumbnail.source) || null; });
+      });
+    } catch {}
+  }
+  fs.writeFileSync(TH_FILE, JSON.stringify(TH));
+  people.forEach((p) => { if (TH[p.wiki]) p.img = TH[p.wiki]; });
+}
+
 // ---------- cache mémoire + disque ----------
 let disk = {};
 try { disk = JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8')); } catch {}
@@ -117,13 +170,17 @@ async function news(topic) {
   const ok = res.filter((r) => r.status === 'fulfilled').length;
   if (!ok) throw new Error('aucun flux disponible');
   const seen = new Set(); const out = [];
+  const FEM = /f[ée]minin|femmes?|dames|women|femenin|donne\b|vollering|kopecky|longo borghini|wiebes|casasola|ferrand|pieterse|niewiadoma|balsamo|labous|cavalli|brand\b|uijen|vos\b/i;
   res.flatMap((r) => (r.status === 'fulfilled' ? r.value : []))
+    .filter((a) => topic !== 'feminin' || FEM.test(a.title + ' ' + (a.cat || '')))
     .sort((a, b) => b.date - a.date)
     .forEach((a) => {
       const k = a.title.toLowerCase().replace(/[^a-z0-9àâçéèêëîïôûùüÿœ]/g, '').slice(0, 60);
       if (seen.has(k)) return; seen.add(k); out.push(a);
     });
-  return { updated: Date.now(), feedsOk: ok, feedsTotal: feeds.length, items: out.slice(0, 60) };
+  const items = out.slice(0, 60);
+  await translateItems(items);
+  return { updated: Date.now(), feedsOk: ok, feedsTotal: feeds.length, items };
 }
 
 // ---------- résultats via Wikipédia ----------
@@ -133,8 +190,9 @@ function person(cell) {
   cell = cell.replace(/<ref[\s\S]*?(<\/ref>|\/>)/g, '').replace(/\{\{\s*cite[\s\S]*?\}\}/gi, '');
   if (!/\[\[/.test(cell)) return null;
   const name = wlink(cell);
+  const wiki = ((cell.match(/\[\[([^\]|]+)/) || [])[1] || '').trim();
   const cc = (cell.match(/\|\s*([A-Z]{3})\s*\}\}/) || [])[1] || '';
-  return name ? { name, cc } : null;
+  return name ? { name, cc, wiki } : null;
 }
 function parseRaces(wt) {
   const races = [];
@@ -153,10 +211,11 @@ function parseRaces(wt) {
   return races;
 }
 async function results(circuit) {
-  const page = circuit === 'ps' ? '2026_UCI_ProSeries' : '2026_UCI_World_Tour';
+  const page = { ps: '2026_UCI_ProSeries', wwt: '2026_UCI_Women%27s_World_Tour' }[circuit] || '2026_UCI_World_Tour';
   const j = JSON.parse(await get(`https://en.wikipedia.org/w/api.php?action=parse&page=${page}&prop=wikitext&format=json&formatversion=2`, 15000));
   const races = parseRaces(j.parse.wikitext);
   if (!races.length) throw new Error('tableau introuvable');
+  await addThumbs(races);
   return { updated: Date.now(), season: 2026, races };
 }
 
@@ -173,7 +232,7 @@ if (require.main === module) http.createServer(async (req, res) => {
       return json(res, 200, await cached('news:' + topic, () => news(topic)));
     }
     if (u.pathname === '/api/results') {
-      const c = u.searchParams.get('circuit') === 'ps' ? 'ps' : 'wt';
+      const c = ['ps', 'wwt'].includes(u.searchParams.get('circuit')) ? u.searchParams.get('circuit') : 'wt';
       return json(res, 200, await cached('results:' + c, () => results(c)));
     }
     let p = decodeURIComponent(u.pathname); if (p === '/') p = '/index.html';
